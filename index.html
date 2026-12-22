@@ -1,0 +1,356 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARAV Chat</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #101827;
+  color: white;
+}
+
+header {
+  background: #19283d;
+  padding: 20px;
+  text-align: center;
+  font-size: 25px;
+  font-weight: bold;
+}
+
+main {
+  max-width: 550px;
+  margin: 20px auto;
+  padding: 15px;
+}
+
+.panel {
+  background: #1d2b40;
+  padding: 18px;
+  border-radius: 14px;
+  margin-bottom: 15px;
+}
+
+input {
+  width: 100%;
+  padding: 13px;
+  margin: 7px 0;
+  border: 1px solid #52647c;
+  border-radius: 8px;
+  background: #101827;
+  color: white;
+  font-size: 16px;
+}
+
+button {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #3285ed;
+  color: white;
+  font-size: 15px;
+  cursor: pointer;
+  margin: 5px 2px;
+}
+
+button:disabled { opacity: .5; }
+
+#messages {
+  height: 350px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 5px;
+}
+
+.message {
+  background: #30445e;
+  padding: 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.message strong { color: #79b8ff; }
+.time { color: #b5c2d2; font-size: 11px; }
+
+#chat { display: none; }
+#error, #chatError { color: #ff9999; }
+#status { color: #9dd6a9; }
+</style>
+</head>
+
+<body>
+<header>💬 ARAV Chat</header>
+
+<main>
+  <div class="panel" id="login">
+    <h2>Welcome to ARAV Chat!</h2>
+    <p>Create an account or sign in.</p>
+
+    <input id="name" placeholder="Your display name" maxlength="30">
+    <input id="email" type="email" placeholder="Email address">
+    <input id="password" type="password" placeholder="Password">
+
+    <button id="signup">Create account</button>
+    <button id="signin">Sign in</button>
+    <p id="error" role="status"></p>
+  </div>
+
+  <div class="panel" id="chat">
+    <h2>General Chat 💬</h2>
+    <p id="welcome"></p>
+    <p id="status">Checking connection...</p>
+
+    <div id="messages"></div>
+
+    <input id="messageInput"
+           placeholder="Write a message..."
+           maxlength="300">
+
+    <button id="send">Send</button>
+    <button id="logout">Sign out</button>
+    <p id="chatError" role="status"></p>
+  </div>
+</main>
+
+<!-- Firebase SDK: keep these three script URLs separate -->
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
+
+<script>
+// =================================
+// FIREBASE CONFIGURATION
+// =================================
+
+const firebaseConfig = {
+  apiKey: "AIzaSyA-8Hx82GNw9Uw0mXlL5AJpNNU7MUeueLY",
+  authDomain: "arav-chat-b290c.firebaseapp.com",
+  databaseURL: "https://arav-chat-b290c-default-rtdb.asia-southeast1.firebasedatabase.app/",
+  projectId: "arav-chat-b290c",
+  appId: "1:407925534045:web:f4a7d9b10e7f899f144cb4"
+};
+
+// =================================
+// INITIALIZE FIREBASE
+// =================================
+
+firebase.initializeApp(firebaseConfig);
+
+const auth = firebase.auth();
+const db = firebase.database();
+
+const $ = id => document.getElementById(id);
+
+let messageListener = null;
+let presenceListener = null;
+let busy = false;
+
+// =================================
+// ERROR HANDLING
+// =================================
+
+function showError(message) {
+  $("error").textContent = message;
+}
+
+function showChatError(message) {
+  $("chatError").textContent = message;
+}
+
+// =================================
+// SIGN UP
+// =================================
+
+$("signup").onclick = async () => {
+  if (busy) return;
+  busy = true;
+  $("signup").disabled = true;
+
+  try {
+    showError("");
+
+    const name = $("name").value.trim();
+    const email = $("email").value.trim();
+    const password = $("password").value;
+
+    if (!name || !email || password.length < 6) {
+      throw new Error("Enter a name, email and password of at least 6 characters.");
+    }
+
+    const result = await auth.createUserWithEmailAndPassword(
+      email, password
+    );
+
+    await result.user.updateProfile({ displayName: name });
+
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    busy = false;
+    $("signup").disabled = false;
+  }
+};
+
+// =================================
+// SIGN IN
+// =================================
+
+$("signin").onclick = async () => {
+  if (busy) return;
+  busy = true;
+  $("signin").disabled = true;
+
+  try {
+    showError("");
+
+    await auth.signInWithEmailAndPassword(
+      $("email").value.trim(),
+      $("password").value
+    );
+
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    busy = false;
+    $("signin").disabled = false;
+  }
+};
+
+// =================================
+// OPEN CHAT
+// =================================
+
+function openChat(user) {
+  $("login").style.display = "none";
+  $("chat").style.display = "block";
+
+  $("welcome").textContent =
+    "Signed in as " + (user.displayName || user.email);
+
+  $("status").textContent = "Connecting to chat...";
+  $("messages").replaceChildren();
+  showChatError("");
+
+  const connectedRef = db.ref(".info/connected");
+
+  presenceListener = connectedRef;
+
+  connectedRef.on("value", snapshot => {
+    $("status").textContent =
+      snapshot.val() ? "● Connected" : "● Offline";
+  });
+
+  const room = db.ref("rooms/general/messages")
+                 .limitToLast(50);
+
+  messageListener = room;
+
+  room.on("child_added", snapshot => {
+    const data = snapshot.val();
+    if (!data) return;
+
+    const item = document.createElement("div");
+    item.className = "message";
+
+    const sender = document.createElement("strong");
+    sender.textContent = data.senderName || "User";
+
+    const body = document.createElement("div");
+    body.textContent = data.text || "";
+
+    const time = document.createElement("div");
+    time.className = "time";
+    time.textContent = data.createdAt
+      ? new Date(data.createdAt).toLocaleString()
+      : "";
+
+    item.append(sender, body, time);
+    $("messages").appendChild(item);
+    $("messages").scrollTop = $("messages").scrollHeight;
+
+  }, e => {
+    showChatError("Message loading failed: " + e.message);
+  });
+}
+
+// =================================
+// SEND MESSAGE
+// =================================
+
+async function sendMessage() {
+  const user = auth.currentUser;
+  const input = $("messageInput");
+  const text = input.value.trim();
+
+  if (!user || !text) return;
+
+  $("send").disabled = true;
+
+  try {
+    await db.ref("rooms/general/messages").push().set({
+      text: text,
+      sender: user.uid,
+      senderName: user.displayName || "User",
+      createdAt: Date.now()
+    });
+
+    input.value = "";
+    showChatError("");
+
+  } catch (e) {
+    showChatError("Message failed: " + e.message);
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+$("send").onclick = sendMessage;
+
+$("messageInput").addEventListener("keydown", event => {
+  if (event.key === "Enter") sendMessage();
+});
+
+// =================================
+// SIGN OUT
+// =================================
+
+$("logout").onclick = () => auth.signOut();
+
+// =================================
+// AUTHENTICATION STATE
+// =================================
+
+auth.onAuthStateChanged(user => {
+  if (messageListener) {
+    messageListener.off();
+    messageListener = null;
+  }
+
+  if (presenceListener) {
+    presenceListener.off();
+    presenceListener = null;
+  }
+
+  $("messages").replaceChildren();
+
+  if (user) {
+    openChat(user);
+  } else {
+    $("chat").style.display = "none";
+    $("login").style.display = "block";
+  }
+});
+
+</script>
+</body>
+</html>
+
+HTML
